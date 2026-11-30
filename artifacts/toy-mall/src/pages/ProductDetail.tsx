@@ -20,6 +20,7 @@ import {
 } from "@/components/ui/select";
 import { ImageUploader } from "@/components/ui/ImageUploader";
 import { BarcodeImage, barcodePngDataUrl } from "@/components/ui/BarcodeImage";
+import { Switch } from "@/components/ui/switch";
 import { LabelCard } from "@/components/ui/LabelCard";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -72,7 +73,7 @@ export default function ProductDetail() {
   const [savingImg, setSavingImg]       = useState(false);
   const [editOpen, setEditOpen]         = useState(false);
   const [editSaving, setEditSaving]     = useState(false);
-  const [editForm, setEditForm]         = useState({ name: "", price: "", salePrice: "", salePriceUntil: "", purchasePrice: "", category: "", lowStockThreshold: "", supplierId: "", barcode: "" });
+  const [editForm, setEditForm]         = useState({ name: "", price: "", salePrice: "", salePriceUntil: "", purchasePrice: "", category: "", lowStockThreshold: "", supplierId: "", barcode: "", checkoutDiscountEnabled: true });
   const [printing, setPrinting]             = useState(false);
   const [printCopies, setPrintCopies]       = useState(1);
   const [labelSize]                          = useState(loadLabelSize);
@@ -244,6 +245,9 @@ export default function ProductDetail() {
       lowStockThreshold: String(product.lowStockThreshold),
       supplierId:        sid ?? "",
       barcode:           product.barcode ?? "",
+      checkoutDiscountEnabled: "checkoutDiscountEnabled" in product
+        ? ((product as any).checkoutDiscountEnabled as boolean) !== false
+        : true,
     });
     setEditOpen(true);
   };
@@ -284,6 +288,7 @@ export default function ProductDetail() {
              from the product. */
           ...("supplierId" in product || editForm.supplierId ? { supplierId: editForm.supplierId || null } : {}),
           barcode: barcode || null,
+          checkoutDiscountEnabled: editForm.checkoutDiscountEnabled,
         }),
       });
       if (!r.ok) { const d = await r.json(); throw new Error(d.error); }
@@ -292,6 +297,7 @@ export default function ProductDetail() {
       queryClient.invalidateQueries({ queryKey: getGetProductBySkuQueryKey(sku) });
       queryClient.invalidateQueries({ queryKey: getListProductsQueryKey() });
       queryClient.invalidateQueries({ queryKey: getGetLowStockProductsQueryKey() });
+      queryClient.invalidateQueries({ queryKey: ["checkout-category-discounts"] });
     } catch (e: any) { toast.error(e.message || "Update failed"); }
     finally { setEditSaving(false); }
   };
@@ -493,6 +499,17 @@ export default function ProductDetail() {
                   )}
                 </SelectContent>
               </Select>
+            </div>
+            <div className="flex items-center justify-between gap-3 rounded-xl border bg-muted/30 px-3 py-2.5">
+              <div className="min-w-0">
+                <p className="text-xs font-bold flex items-center gap-1">Allow discount at checkout</p>
+                <p className="text-[11px] text-muted-foreground mt-0.5">
+                  {editForm.checkoutDiscountEnabled ? "Cashier can apply % / ₹ on this product" : "No discount allowed for this product"}
+                </p>
+              </div>
+              <Switch aria-label="Allow discount at checkout for this product"
+                checked={editForm.checkoutDiscountEnabled}
+                onCheckedChange={(v) => setEditForm((f) => ({ ...f, checkoutDiscountEnabled: v }))} />
             </div>
           </div>
           <button onClick={handleEditSave} disabled={editSaving}

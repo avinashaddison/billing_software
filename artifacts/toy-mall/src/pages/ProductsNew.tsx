@@ -20,6 +20,7 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Switch } from "@/components/ui/switch";
 import {
   Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList,
 } from "@/components/ui/command";
@@ -28,7 +29,12 @@ import { getCategoryStyle, getCategoryEmoji } from "@/lib/category-colors";
 
 /* ── Helpers ─────────────────────────────────────────────────────── */
 function titleCase(str: string) {
-  return str.replace(/\w\S*/g, (w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase());
+  return str.replace(/\w\S*/g, (w) =>
+    // Leave words typed in ALL CAPS untouched (the shop enters names in caps,
+    // and acronyms like "RC" / "LED" should not be lowercased). Only tidy
+    // mixed/lowercase words into Title Case.
+    w === w.toUpperCase() ? w : w.charAt(0).toUpperCase() + w.slice(1).toLowerCase(),
+  );
 }
 
 function autoFormat(raw: string): string {
@@ -160,6 +166,7 @@ function CreateProduct({ onStartNext }: { onStartNext: () => void }) {
   });
 
   const [selectedSupplierId, setSelectedSupplierId] = useState<string>("");
+  const [allowDiscount, setAllowDiscount] = useState<boolean>(true);
 
   const [autoSku, setAutoSku]         = useState<string>("");
   const [skuLoading, setSkuLoading]   = useState(false);
@@ -258,7 +265,9 @@ function CreateProduct({ onStartNext }: { onStartNext: () => void }) {
     const salePriceVal      = data.salePrice && typeof data.salePrice === "number" ? data.salePrice : undefined;
     const purchasePriceVal  = data.purchasePrice && typeof data.purchasePrice === "number" ? data.purchasePrice : undefined;
     createProduct.mutate(
-      { data: { name: data.name, category: finalCategory, price: data.price, salePrice: salePriceVal ?? null, salePriceUntil: null, purchasePrice: purchasePriceVal ?? null, stock: data.stock ?? 0, lowStockThreshold: data.lowStockThreshold ?? 5, sku: autoSku, imageUrl: data.imageUrl || null, supplierId: selectedSupplierId || null, barcode: data.barcode?.trim() || null } },
+      /* checkoutDiscountEnabled rides along outside the generated body type
+         (same as the server reads it off req.body), hence the cast. */
+      { data: { name: data.name, category: finalCategory, price: data.price, salePrice: salePriceVal ?? null, salePriceUntil: null, purchasePrice: purchasePriceVal ?? null, stock: data.stock ?? 0, lowStockThreshold: data.lowStockThreshold ?? 5, sku: autoSku, imageUrl: data.imageUrl || null, supplierId: selectedSupplierId || null, barcode: data.barcode?.trim() || null, checkoutDiscountEnabled: allowDiscount } as any },
       {
         onSuccess: (product) => {
           queryClient.invalidateQueries({ queryKey: getListProductsQueryKey() });
@@ -514,6 +523,18 @@ function CreateProduct({ onStartNext }: { onStartNext: () => void }) {
                         )}
                       </SelectContent>
                     </Select>
+                  </div>
+
+                  {/* Allow discount at checkout */}
+                  <div className="flex items-center justify-between gap-3 rounded-xl border bg-muted/30 px-4 py-3">
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold">Allow discount at checkout</p>
+                      <p className="text-xs text-muted-foreground mt-0.5">
+                        {allowDiscount ? "Cashier can apply % / ₹ on this product" : "No discount allowed for this product"}
+                      </p>
+                    </div>
+                    <Switch aria-label="Allow discount at checkout for this product"
+                      checked={allowDiscount} onCheckedChange={setAllowDiscount} />
                   </div>
 
                   {/* Product name */}

@@ -1561,6 +1561,8 @@ function ChangePasswordSection() {
  * ability to log any one out or all at once. Backed by /api/auth/sessions. */
 interface DeviceSession {
   id: string;
+  ids: string[];
+  count: number;
   kind: "pin" | "email";
   who: string;
   device: string;
@@ -1599,12 +1601,16 @@ function DevicesSection() {
   };
   useEffect(() => { load(); }, []);
 
-  const logoutOne = async (id: string, isCurrent: boolean) => {
-    setBusyId(id);
+  const logoutOne = async (s: DeviceSession) => {
+    setBusyId(s.id);
     try {
-      const r = await fetch(`${API}/auth/sessions/${id}`, { method: "DELETE" });
+      const r = await fetch(`${API}/auth/sessions/revoke`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: s.ids }),
+      });
       if (!r.ok) throw new Error();
-      if (isCurrent) { logout(); setLocation("/login"); return; }
+      if (s.isCurrent) { logout(); setLocation("/login"); return; }
       toast.success("Device logged out");
       load();
     } catch {
@@ -1657,11 +1663,11 @@ function DevicesSection() {
                   </span>
                 </div>
                 <p className="text-[11px] text-muted-foreground truncate">
-                  {s.who}{s.ip ? ` · ${s.ip}` : ""} · active {relTime(s.lastSeenAt)}
+                  {s.who}{s.count > 1 ? ` · ${s.count} sessions` : s.ip ? ` · ${s.ip}` : ""} · active {relTime(s.lastSeenAt)}
                 </p>
               </div>
               <button
-                onClick={() => logoutOne(s.id, s.isCurrent)}
+                onClick={() => logoutOne(s)}
                 disabled={busyId === s.id}
                 className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-muted hover:bg-red-100 dark:hover:bg-red-900/30 text-xs font-bold text-red-600 dark:text-red-400 transition-colors disabled:opacity-50 shrink-0"
               >

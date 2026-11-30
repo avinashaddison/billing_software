@@ -21,6 +21,10 @@ export const productsTable = pgTable(
     /** Cashier-controlled flag: only products with this true show on the
         Today's Deals page (independent of having a sale price). */
     isTodayDeal:       boolean("is_today_deal").notNull().default(false),
+    /** Per-product checkout discount switch. false = cashiers cannot apply any
+        %/₹ discount to this product (same rule as the category/supplier flags,
+        and ANDed with them). Defaults true so existing products are unchanged. */
+    checkoutDiscountEnabled: boolean("checkout_discount_enabled").notNull().default(true),
     stock:             integer("stock").notNull().default(0),
     lowStockThreshold: integer("low_stock_threshold").notNull().default(5),
     purchasePrice:     numeric("purchase_price", { precision: 10, scale: 2 }),

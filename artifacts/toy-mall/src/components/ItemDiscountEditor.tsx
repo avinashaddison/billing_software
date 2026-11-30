@@ -1,3 +1,4 @@
+import { Ban } from "lucide-react";
 import type { CartItem, LineDiscountType } from "@/contexts/cart-context";
 
 export function CategoryDiscountLoadError({retry,loading}:{retry:()=>void;loading:boolean}) {
@@ -16,9 +17,13 @@ export function ItemDiscountEditor({item,ready,allowed,canEdit,onChange,blockRea
   if(item.isManual)return null;
   const type=item.discountType??"percent";
   const value=type==="amount"?(item.discountAmount??0):(item.discountPercent??0);
-  if(!ready || !allowed)return <div className="text-xs text-muted-foreground mt-2 flex flex-wrap gap-2">
-    <span>{ready?`Item discounts turned off for ${blockReason??"this product"}`:"Waiting for category / supplier discount settings…"}</span>
-    {value>0 && <button type="button" className="underline font-bold text-amber-700" onClick={()=>onChange(item.productId,type,0)}>Remove saved discount</button>}
+  if(!ready || !allowed)return <div className="mt-2 flex flex-wrap items-center gap-2">
+    {ready
+      ? <span className="inline-flex items-center gap-1.5 rounded-full border border-rose-200/70 bg-rose-50 px-2.5 py-1 text-[11px] font-bold tracking-tight text-rose-600 dark:border-rose-900/60 dark:bg-rose-950/30 dark:text-rose-400">
+          <Ban className="w-3 h-3 shrink-0" strokeWidth={2.5} /> No discount allowed for this product
+        </span>
+      : <span className="text-xs text-muted-foreground">Waiting for category / supplier discount settings…</span>}
+    {value>0 && <button type="button" className="text-[11px] font-bold underline text-amber-700" onClick={()=>onChange(item.productId,type,0)}>Remove saved discount</button>}
   </div>;
   return <div className="mt-2 flex flex-wrap items-center gap-2" data-testid={`item-discount-${item.productId}`}>
     <span className="text-[11px] font-bold uppercase text-muted-foreground">Item discount</span>

@@ -509,18 +509,44 @@ router.get("/auth/sessions", requireAdmin, async (req, res): Promise<void> => {
       return role !== undefined && !sessionExpired(role, s, now);
     });
 
-    res.json(activeSessions.map((s) => ({
-      id:         s.id,
-      kind:       s.subjectKind,
-      who:        s.subjectKind === "pin"
-        ? (nameByStaff.get(s.subjectId) ?? "Staff")
-        : (emailByUser.get(s.subjectId) ?? "User"),
-      device:     deviceLabelFromUA(s.userAgent),
-      ip:         s.ip,
-      createdAt:  s.createdAt,
-      lastSeenAt: s.lastSeenAt,
-      isCurrent:  s.id === req.sessionId,
-    })));
+    /* Collapse to one row per person + device. A shared staff PIN logged in
+       from many browsers (and rotating proxy IPs) would otherwise show a long
+       list of near-identical "Chrome on Windows" rows. `activeSessions` is
+       already newest-first, so the first session seen per group is the latest;
+       "Log out" revokes the whole group via the `ids` array. */
+    type Grouped = {
+      id: string; ids: string[]; count: number;
+      kind: "pin" | "email"; who: string; device: string;
+      ip: string | null; createdAt: Date; lastSeenAt: Date; isCurrent: boolean;
+    };
+    const groups = new Map<string, Grouped>();
+    for (const s of activeSessions) {
+      const device = deviceLabelFromUA(s.userAgent);
+      const key = `${s.subjectKind}|${s.subjectId}|${device}`;
+      const existing = groups.get(key);
+      if (!existing) {
+        groups.set(key, {
+          id:         s.id,                       // representative = latest
+          ids:        [s.id],
+          count:      1,
+          kind:       s.subjectKind as "pin" | "email",
+          who:        s.subjectKind === "pin"
+            ? (nameByStaff.get(s.subjectId) ?? "Staff")
+            : (emailByUser.get(s.subjectId) ?? "User"),
+          device,
+          ip:         s.ip,                        // latest IP
+          createdAt:  s.createdAt,                 // overwritten below to earliest
+          lastSeenAt: s.lastSeenAt,                // latest
+          isCurrent:  s.id === req.sessionId,
+        });
+      } else {
+        existing.ids.push(s.id);
+        existing.count += 1;
+        if (s.createdAt < existing.createdAt) existing.createdAt = s.createdAt;
+        if (s.id === req.sessionId) existing.isCurrent = true;
+      }
+    }
+    res.json([...groups.values()]);
   } catch { res.status(500).json({ error: "Failed to list sessions" }); }
 });
 
@@ -539,6 +565,31 @@ router.delete("/auth/sessions/:id", requireAdmin, async (req, res): Promise<void
     if (!row) { res.status(404).json({ error: "Session not found" }); return; }
     res.json({ ok: true, id: row.id });
   } catch { res.status(500).json({ error: "Failed to revoke session" }); }
+});
+
+/* ── POST /api/auth/sessions/revoke — log out a group of sessions ─────
+ * The device list is collapsed to one row per person+device, so a single
+ * "Log out" must revoke every underlying session in that group. Takes the
+ * group's session ids; tenant-scoped and active-only, so stray ids are
+ * silently ignored. */
+router.post("/auth/sessions/revoke", requireAdmin, async (req, res): Promise<void> => {
+  const raw = (req.body as { ids?: unknown })?.ids;
+  const ids = Array.isArray(raw)
+    ? raw.filter((v): v is string => typeof v === "string" && v.length > 0).slice(0, 500)
+    : [];
+  if (ids.length === 0) { res.status(400).json({ error: "ids[] is required" }); return; }
+  try {
+    const revoked = await db
+      .update(authSessionsTable)
+      .set({ revokedAt: sql`now()` })
+      .where(and(
+        inArray(authSessionsTable.id, ids),
+        tenantWhereWrite(authSessionsTable.tenantId, req.tenantId),
+        isNull(authSessionsTable.revokedAt),
+      ))
+      .returning({ id: authSessionsTable.id });
+    res.json({ ok: true, count: revoked.length });
+  } catch { res.status(500).json({ error: "Failed to revoke sessions" }); }
 });
 
 /* ── POST /api/auth/sessions/revoke-all — log out EVERY device ──────
