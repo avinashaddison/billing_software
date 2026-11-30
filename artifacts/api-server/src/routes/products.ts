@@ -145,6 +145,11 @@ router.post("/products", requireAnyWrite("products", "productEntry"), async (req
     return d;
   })();
 
+  /* checkoutDiscountEnabled is outside the generated OpenAPI body (like
+     isTodayDeal), so read it straight off req.body. Defaults true. */
+  const rawCreateDiscount = (req.body as Record<string, unknown>)?.["checkoutDiscountEnabled"];
+  const checkoutDiscountEnabled = typeof rawCreateDiscount === "boolean" ? rawCreateDiscount : true;
+
   const [product] = await db
     .insert(productsTable)
     .values({
@@ -161,6 +166,7 @@ router.post("/products", requireAnyWrite("products", "productEntry"), async (req
       lowStockThreshold: lowStockThreshold ?? 5,
       imageUrl: imageUrl ?? null,
       supplierId: supplierId ?? null,
+      checkoutDiscountEnabled,
     })
     .returning();
 
@@ -404,6 +410,15 @@ router.patch("/products/:id", requireWrite("products"), async (req, res): Promis
       updates.salePrice      = null;
       updates.salePriceUntil = null;
     }
+  }
+  /* checkoutDiscountEnabled: per-product discount switch. Outside the generated
+     OpenAPI body (like isTodayDeal), so accept directly off req.body. */
+  const rawCheckoutDiscount = (req.body as Record<string, unknown>)?.["checkoutDiscountEnabled"];
+  if (rawCheckoutDiscount !== undefined) {
+    if (typeof rawCheckoutDiscount !== "boolean") {
+      res.status(400).json({ error: "checkoutDiscountEnabled must be true or false" }); return;
+    }
+    updates.checkoutDiscountEnabled = rawCheckoutDiscount;
   }
 
   const [product] = await db

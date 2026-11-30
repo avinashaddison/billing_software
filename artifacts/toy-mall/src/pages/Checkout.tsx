@@ -7,7 +7,7 @@ import {
   ShoppingCart, Receipt, Loader2, X, CheckCircle2,
   Phone, User, Wallet, Banknote, Smartphone, Minus, Plus,
   Trash2, ScanLine, WifiOff, RefreshCw, QrCode, BadgeCheck, Tag,
-  HandCoins, PencilLine, Truck, PauseCircle, Clock, AlertTriangle,
+  HandCoins, PencilLine, Truck, PauseCircle, Clock, AlertTriangle, Ban,
 } from "lucide-react";
 import { toast } from "sonner";
 import { QRCodeSVG } from "qrcode.react";
@@ -732,6 +732,12 @@ export default function Checkout() {
   const [discountType, setDiscountType]   = useState<"percent" | "amount">("percent");
 
   const discountNum = parseFloat(discountValue) || 0;
+  /* A whole-bill discount reduces every line, so it is not allowed when the
+     cart holds any item whose category/supplier has checkout discounts off. */
+  const billDiscountBlocked = categoryPolicy.anyBlocked();
+  useEffect(() => {
+    if (billDiscountBlocked && discountValue !== "") setDiscountValue("");
+  }, [billDiscountBlocked, discountValue]);
   const [appliedCoupon, setAppliedCoupon] = useState<CouponPreview | null>(null);
 
   /* Mirror the server's arithmetic step for step (bills.ts checkout): it
@@ -877,7 +883,7 @@ export default function Checkout() {
   const uncostedManual = partyType === "supplier" ? undefined : findUncostedManualLine(items);
 
   const handleCheckout = async () => {
-    const categoryIssue = partyType==="customer" ? categoryPolicy.validate() : null;
+    const categoryIssue = partyType==="customer" ? categoryPolicy.validate(discountNum) : null;
     if(categoryIssue){toast.error(categoryIssue);return;}
     const checkoutSession = useAuth.getState();
     const sameCheckoutSession = () => {
@@ -1251,6 +1257,9 @@ export default function Checkout() {
                 {!canEditDiscount && <p data-testid="checkout-discount-restricted" className="text-xs text-muted-foreground">
                   Owner permission is required to edit checkout discounts.
                 </p>}
+                {billDiscountBlocked && <div data-testid="checkout-discount-blocked" className="inline-flex items-center gap-1.5 rounded-full border border-rose-200/70 bg-rose-50 px-3 py-1 text-xs font-bold tracking-tight text-rose-600 dark:border-rose-900/60 dark:bg-rose-950/30 dark:text-rose-400">
+                  <Ban className="w-3.5 h-3.5 shrink-0" strokeWidth={2.5} /> No discount allowed for this product
+                </div>}
                 {partyType === "customer" && <CheckoutCoupon
                   subtotal={normalizedSubtotal}
                   customerPhone={phone.trim()}
@@ -1265,7 +1274,7 @@ export default function Checkout() {
                     <button
                       type="button"
                       onClick={() => setDiscountType("percent")}
-                      disabled={!canEditDiscount || couponActive}
+                      disabled={!canEditDiscount || couponActive || billDiscountBlocked}
                       className={`px-3 py-1.5 text-xs font-black transition-colors ${discountType === "percent" ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:bg-muted/80"}`}
                     >
                       %
@@ -1273,7 +1282,7 @@ export default function Checkout() {
                     <button
                       type="button"
                       onClick={() => setDiscountType("amount")}
-                      disabled={!canEditDiscount || couponActive}
+                      disabled={!canEditDiscount || couponActive || billDiscountBlocked}
                       className={`px-3 py-1.5 text-xs font-black transition-colors ${discountType === "amount" ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:bg-muted/80"}`}
                     >
                       ₹
@@ -1285,7 +1294,7 @@ export default function Checkout() {
                     max={discountType === "percent" ? 100 : total}
                     step="1"
                     value={discountValue}
-                    disabled={!canEditDiscount || couponActive}
+                    disabled={!canEditDiscount || couponActive || billDiscountBlocked}
                     aria-label="Bill discount"
                     onChange={(e) => setDiscountValue(e.target.value)}
                     onWheel={(e) => e.currentTarget.blur()}

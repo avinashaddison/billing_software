@@ -38,14 +38,30 @@ export function useCategoryDiscounts(items:CartItem[]) {
   const ready=ids.length===0 || (query.data!==undefined && !query.isError);
   const byId=new Map(query.data?.map(p=>[p.productId,p]));
   const allowed=(id:string)=>ready && byId.get(id)?.checkoutDiscountEnabled===true;
-  const validate=()=>{
+  /* The first non-manual cart item whose category/supplier has checkout
+     discounts turned off. A bill-level discount reduces the WHOLE bill
+     (this product included), so its presence must block the bill discount. */
+  const blockedItem=()=>items.find(i=>!i.isManual && ready && !allowed(i.productId));
+  const anyBlocked=()=>blockedItem()!==undefined;
+  const blockedLabel=()=>{
+    const it=blockedItem(); if(!it)return null;
+    const p=byId.get(it.productId);
+    return p?.discountBlockReason??p?.category??it.name;
+  };
+  const NO_DISCOUNT_MESSAGE="No discount allowed for this product.";
+  const validate=(billDiscount=0)=>{
+    // Bill-level discount: blocked when ANY cart item is discount-disabled.
+    if(billDiscount>0){
+      if(!ready)return "Could not check category / supplier discount settings. Retry before billing discounted items.";
+      if(anyBlocked())return NO_DISCOUNT_MESSAGE;
+    }
     for(const item of items){
       if(item.isManual || !((item.discountPercent??0)>0 || (item.discountAmount??0)>0))continue;
       if(!ready)return "Could not check category / supplier discount settings. Retry before billing discounted items.";
-      if(!allowed(item.productId))return `Item discounts are off for ${byId.get(item.productId)?.discountBlockReason??byId.get(item.productId)?.category??item.name}. Remove this item's extra discount before billing.`;
+      if(!allowed(item.productId))return NO_DISCOUNT_MESSAGE;
     }
     return null;
   };
   const blockReason=(id:string)=>byId.get(id)?.discountBlockReason;
-  return {...query,ready,allowed,validate,blockReason};
+  return {...query,ready,allowed,validate,blockReason,anyBlocked,blockedLabel};
 }

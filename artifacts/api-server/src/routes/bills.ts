@@ -2,7 +2,7 @@ import { Router, type IRouter } from "express";
 import { eq, desc, and, sql, inArray, gte } from "drizzle-orm";
 import { db, billsTable, saleItemsTable, productsTable, stockLogsTable, returnsTable, billPaymentsTable } from "@workspace/db";
 import { broadcast } from "../lib/sse";
-import { categoryDiscountPolicies, assertCategoryDiscounts, CategoryDiscountError } from "../lib/category-discounts";
+import { categoryDiscountPolicies, assertCategoryDiscounts, assertBillDiscountAllowed, CategoryDiscountError } from "../lib/category-discounts";
 import { tenantWhere, tenantWhereWrite } from "../lib/tenant";
 import { liveProduct } from "../lib/product-scope";
 import { requireWrite, requireRead } from "../middlewares/auth";
@@ -223,6 +223,9 @@ router.post("/bills/checkout", requireWrite("scan"), async (req, res): Promise<v
       const catalogueItems = items.filter(item=>!isManualLine(item)) as {productId:string;price:number;discountValue?:number}[];
       const categoryPolicies = await categoryDiscountPolicies(query=>tx.execute(query),tenantId,catalogueItems.map(item=>item.productId!),true);
       assertCategoryDiscounts(catalogueItems as {productId:string;price:number;discountValue?:number}[],categoryPolicies);
+      // A whole-bill discount also reduces disabled-category lines, so refuse it
+      // whenever the cart holds any discount-disabled item.
+      assertBillDiscountAllowed(discount ?? 0, categoryPolicies);
       // Lock before stock writes. All coupon checks, the bill and usage consume
       // live in one transaction: failures roll back everything together.
       const coupon = couponCode != null
