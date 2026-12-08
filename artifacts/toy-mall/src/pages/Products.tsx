@@ -19,6 +19,28 @@ const BASE_URL = import.meta.env.BASE_URL?.replace(/\/$/, "") ?? "";
    the page snappy on shops with hundreds/thousands of SKUs. */
 const PAGE_SIZE = 50;
 
+/* Persist the list's filter/search/page selections for the session so that
+   opening a product and coming back (in-app back arrow, Esc, or the browser
+   back button — all of which remount this page) keeps the same view instead
+   of resetting every filter to its default. Cleared when the tab closes. */
+const FILTERS_KEY = "products:filters";
+type SavedFilters = {
+  search: string;
+  categoryFilter: string;
+  supplierFilter: string;
+  stockFilter: "all" | "in" | "low" | "out";
+  addedDateFilter: string;
+  page: number;
+};
+function loadSavedFilters(): Partial<SavedFilters> {
+  try {
+    const raw = sessionStorage.getItem(FILTERS_KEY);
+    return raw ? (JSON.parse(raw) as Partial<SavedFilters>) : {};
+  } catch {
+    return {};
+  }
+}
+
 type ImportRow = Record<string, string>;
 
 function parseCsv(text: string): { headers: string[]; rows: ImportRow[] } {
@@ -749,21 +771,29 @@ export default function Products() {
   /* Dashboard's "Today IN" card links here with ?added=today so the list
      opens pre-filtered to items added today. A raw date is passed through. */
   const addedParam                  = urlParams.get("added");
-  const [search, setSearch]         = useState("");
+  /* Read the session-saved view once per mount. A URL param (?added=…, from
+     Dashboard's "Today IN" card) is an explicit intent and wins over the
+     saved value. */
+  const savedRef                    = useRef<Partial<SavedFilters> | null>(null);
+  if (savedRef.current === null) savedRef.current = loadSavedFilters();
+  const saved                       = savedRef.current;
+  const [search, setSearch]         = useState(() => saved.search ?? "");
   const [showImport, setShowImport] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<{ id: string; name: string; sku: string } | null>(null);
   const [deleting, setDeleting]     = useState(false);
   const [selected, setSelected]     = useState<Set<string>>(new Set());
   const [bulkAssigning, setBulkAssigning] = useState(false);
   const [pendingDeal, setPendingDeal] = useState<{ id: string; name: string; price: number; salePrice?: number | null; isTodayDeal?: boolean } | null>(null);
-  const [categoryFilter, setCategoryFilter] = useState<string>("all");
-  const [supplierFilter, setSupplierFilter] = useState<string>("all");
-  const [stockFilter, setStockFilter] = useState<"all" | "in" | "low" | "out">("all");
+  const [categoryFilter, setCategoryFilter] = useState<string>(() => saved.categoryFilter ?? "all");
+  const [supplierFilter, setSupplierFilter] = useState<string>(() => saved.supplierFilter ?? "all");
+  const [stockFilter, setStockFilter] = useState<"all" | "in" | "low" | "out">(() => saved.stockFilter ?? "all");
   const [addedDateFilter, setAddedDateFilter] = useState<string>(
-    addedParam === "today" ? new Date().toLocaleDateString("en-CA") : (addedParam ?? ""),
+    addedParam === "today"
+      ? new Date().toLocaleDateString("en-CA")
+      : (addedParam ?? saved.addedDateFilter ?? ""),
   );
   const [showRecover, setShowRecover] = useState(false);
-  const [page, setPage]             = useState(1);
+  const [page, setPage]             = useState(() => saved.page ?? 1);
 
   const toggleSelect = useCallback((id: string) => {
     setSelected((prev) => {
@@ -910,9 +940,23 @@ export default function Products() {
   const pageStart    = (currentPage - 1) * PAGE_SIZE;
   const pageProducts = products.slice(pageStart, pageStart + PAGE_SIZE);
 
-  /* Any filter/search change should jump back to the first page so the user
-     isn't stranded on a now-out-of-range page. */
+  /* Persist the current view so returning from a product keeps these
+     selections (see FILTERS_KEY). */
   useEffect(() => {
+    try {
+      sessionStorage.setItem(
+        FILTERS_KEY,
+        JSON.stringify({ search, categoryFilter, supplierFilter, stockFilter, addedDateFilter, page }),
+      );
+    } catch { /* storage full / disabled — non-fatal */ }
+  }, [search, categoryFilter, supplierFilter, stockFilter, addedDateFilter, page]);
+
+  /* Any filter/search change should jump back to the first page so the user
+     isn't stranded on a now-out-of-range page. Skip the initial mount so a
+     restored page number survives. */
+  const didMountRef = useRef(false);
+  useEffect(() => {
+    if (!didMountRef.current) { didMountRef.current = true; return; }
     setPage(1);
   }, [debouncedSearch, categoryFilter, supplierFilter, stockFilter, addedDateFilter, filterLowStock]);
 

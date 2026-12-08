@@ -39,6 +39,19 @@ function effectiveSalePrice(p: typeof productsTable.$inferSelect): number | null
   return Number(p.salePrice);
 }
 
+/* Sentinel distinguishing "the caller sent an invalid value" from a valid
+   null (clear the cap). Returned by parseMaxDiscountPercent on bad input. */
+const INVALID_MAX_DISCOUNT = Symbol("invalid-max-discount");
+
+/** Validate an optional per-product discount cap. Returns the integer 1–100,
+    null (no cap / cleared), or the INVALID_MAX_DISCOUNT sentinel. */
+function parseMaxDiscountPercent(raw: unknown): number | null | typeof INVALID_MAX_DISCOUNT {
+  if (raw === undefined || raw === null || raw === "") return null;
+  const n = typeof raw === "number" ? raw : typeof raw === "string" ? Number(raw) : NaN;
+  if (!Number.isFinite(n) || !Number.isInteger(n) || n < 1 || n > 100) return INVALID_MAX_DISCOUNT;
+  return n;
+}
+
 function mapProduct(p: typeof productsTable.$inferSelect) {
   const sp  = p.salePrice != null ? Number(p.salePrice) : null;
   const spu = p.salePriceUntil ? p.salePriceUntil.toISOString() : null;
@@ -150,6 +163,14 @@ router.post("/products", requireAnyWrite("products", "productEntry"), async (req
   const rawCreateDiscount = (req.body as Record<string, unknown>)?.["checkoutDiscountEnabled"];
   const checkoutDiscountEnabled = typeof rawCreateDiscount === "boolean" ? rawCreateDiscount : true;
 
+  /* maxDiscountPercent: optional per-product cap (1–100), or null for no cap.
+     Outside the generated body like the flags above. */
+  const parsedMaxDiscount = parseMaxDiscountPercent((req.body as Record<string, unknown>)?.["maxDiscountPercent"]);
+  if (parsedMaxDiscount === INVALID_MAX_DISCOUNT) {
+    res.status(400).json({ error: "maxDiscountPercent must be a whole number between 1 and 100, or null" });
+    return;
+  }
+
   const [product] = await db
     .insert(productsTable)
     .values({
@@ -167,6 +188,7 @@ router.post("/products", requireAnyWrite("products", "productEntry"), async (req
       imageUrl: imageUrl ?? null,
       supplierId: supplierId ?? null,
       checkoutDiscountEnabled,
+      maxDiscountPercent: parsedMaxDiscount,
     })
     .returning();
 
@@ -419,6 +441,16 @@ router.patch("/products/:id", requireWrite("products"), async (req, res): Promis
       res.status(400).json({ error: "checkoutDiscountEnabled must be true or false" }); return;
     }
     updates.checkoutDiscountEnabled = rawCheckoutDiscount;
+  }
+  /* maxDiscountPercent: per-product discount cap. Sending null/""/0-absent
+     clears it; 1–100 sets it. */
+  const rawMaxDiscount = (req.body as Record<string, unknown>)?.["maxDiscountPercent"];
+  if (rawMaxDiscount !== undefined) {
+    const parsed = parseMaxDiscountPercent(rawMaxDiscount);
+    if (parsed === INVALID_MAX_DISCOUNT) {
+      res.status(400).json({ error: "maxDiscountPercent must be a whole number between 1 and 100, or null" }); return;
+    }
+    updates.maxDiscountPercent = parsed;
   }
 
   const [product] = await db

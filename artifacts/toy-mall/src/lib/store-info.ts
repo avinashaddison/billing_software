@@ -31,6 +31,11 @@ export interface StoreSettings {
    *  from Settings → Customization. Default on for the festive feel; turn
    *  off if it feels too busy or for a clinical look. */
   bulbLaariEnabled: boolean;
+  /** Owner switch: when true, non-owner staff cannot see the billing history
+   *  list (past bills) — enforced server-side in getBillingAccess. Today's
+   *  billing is unaffected. Default off (staff see history per their
+   *  `billing` permission as before). */
+  staffBillingHistoryHidden: boolean;
   // Header Customization Settings
   headerLayout?: "split" | "single";
   headerFontFamily?: "Cinzel" | "Playfair Display" | "Inter" | "Courier New" | "Georgia" | "Montserrat" | "Sacramento" | "Great Vibes" | "Lora" | "Rubik" | "Oswald";
@@ -87,6 +92,7 @@ const SETTINGS_DEFAULTS: StoreSettings = {
   scannerThresholdMs: 100,
   receiptPaperWidth:  "80mm",
   bulbLaariEnabled:   true,
+  staffBillingHistoryHidden: false,
   headerLayout:       "split",
   headerFontFamily:   "Playfair Display",
   headerBrandFontFamily: "Playfair Display",

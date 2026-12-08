@@ -167,6 +167,8 @@ function CreateProduct({ onStartNext }: { onStartNext: () => void }) {
 
   const [selectedSupplierId, setSelectedSupplierId] = useState<string>("");
   const [allowDiscount, setAllowDiscount] = useState<boolean>(true);
+  /* Optional per-product discount cap (percent). Empty = no cap. */
+  const [maxDiscountPct, setMaxDiscountPct] = useState<string>("");
 
   const [autoSku, setAutoSku]         = useState<string>("");
   const [skuLoading, setSkuLoading]   = useState(false);
@@ -264,10 +266,13 @@ function CreateProduct({ onStartNext }: { onStartNext: () => void }) {
     if (!finalCategory) { toast.error("Please enter a custom category name"); return; }
     const salePriceVal      = data.salePrice && typeof data.salePrice === "number" ? data.salePrice : undefined;
     const purchasePriceVal  = data.purchasePrice && typeof data.purchasePrice === "number" ? data.purchasePrice : undefined;
+    /* Cap only applies when discounts are allowed; empty/invalid = no cap. */
+    const capNum = parseInt(maxDiscountPct, 10);
+    const maxDiscountPercent = allowDiscount && Number.isFinite(capNum) && capNum >= 1 && capNum <= 100 ? capNum : null;
     createProduct.mutate(
-      /* checkoutDiscountEnabled rides along outside the generated body type
-         (same as the server reads it off req.body), hence the cast. */
-      { data: { name: data.name, category: finalCategory, price: data.price, salePrice: salePriceVal ?? null, salePriceUntil: null, purchasePrice: purchasePriceVal ?? null, stock: data.stock ?? 0, lowStockThreshold: data.lowStockThreshold ?? 5, sku: autoSku, imageUrl: data.imageUrl || null, supplierId: selectedSupplierId || null, barcode: data.barcode?.trim() || null, checkoutDiscountEnabled: allowDiscount } as any },
+      /* checkoutDiscountEnabled / maxDiscountPercent ride along outside the
+         generated body type (same as the server reads them off req.body). */
+      { data: { name: data.name, category: finalCategory, price: data.price, salePrice: salePriceVal ?? null, salePriceUntil: null, purchasePrice: purchasePriceVal ?? null, stock: data.stock ?? 0, lowStockThreshold: data.lowStockThreshold ?? 5, sku: autoSku, imageUrl: data.imageUrl || null, supplierId: selectedSupplierId || null, barcode: data.barcode?.trim() || null, checkoutDiscountEnabled: allowDiscount, maxDiscountPercent } as any },
       {
         onSuccess: (product) => {
           queryClient.invalidateQueries({ queryKey: getListProductsQueryKey() });
@@ -536,6 +541,32 @@ function CreateProduct({ onStartNext }: { onStartNext: () => void }) {
                     <Switch aria-label="Allow discount at checkout for this product"
                       checked={allowDiscount} onCheckedChange={setAllowDiscount} />
                   </div>
+
+                  {/* Maximum discount % cap — only when discounts are allowed */}
+                  {allowDiscount && (
+                    <div className="flex items-center justify-between gap-3 rounded-xl border bg-muted/30 px-4 py-3">
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold">Maximum discount limit</p>
+                        <p className="text-xs text-muted-foreground mt-0.5">
+                          {maxDiscountPct.trim() === ""
+                            ? "No limit — cashier can discount freely"
+                            : `Cashier can apply at most ${maxDiscountPct.trim()}% on this product`}
+                        </p>
+                      </div>
+                      <div className="relative shrink-0">
+                        <input
+                          type="number" min={1} max={100} step={1} inputMode="numeric"
+                          value={maxDiscountPct}
+                          onChange={(e) => setMaxDiscountPct(e.target.value)}
+                          onWheel={(e) => e.currentTarget.blur()}
+                          placeholder="—"
+                          aria-label="Maximum discount percent"
+                          className="h-10 w-24 rounded-lg border bg-background pl-3 pr-7 text-sm font-bold tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/40"
+                        />
+                        <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs font-black text-muted-foreground pointer-events-none">%</span>
+                      </div>
+                    </div>
+                  )}
 
                   {/* Product name */}
                   <FormField control={form.control} name="name" render={({ field }) => (

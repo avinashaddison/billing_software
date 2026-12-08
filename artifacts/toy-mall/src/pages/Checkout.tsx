@@ -175,8 +175,9 @@ interface CartItemRowProps {
   categoryDiscountReady: boolean;
   categoryDiscountAllowed: boolean;
   discountBlockReason?: string;
+  maxDiscountPercent?: number | null;
 }
-const CartItemRow = memo(function CartItemRow({ item, onQtyChange, onRemove, onLineDiscount, canEditDiscount, categoryDiscountReady, categoryDiscountAllowed, discountBlockReason }: CartItemRowProps) {
+const CartItemRow = memo(function CartItemRow({ item, onQtyChange, onRemove, onLineDiscount, canEditDiscount, categoryDiscountReady, categoryDiscountAllowed, discountBlockReason, maxDiscountPercent }: CartItemRowProps) {
   const isManual   = !!item.isManual;
   const onSale     = !isManual && item.mrp != null && item.mrp > item.price;
   const eff        = effectivePrice(item);
@@ -185,6 +186,15 @@ const CartItemRow = memo(function CartItemRow({ item, onQtyChange, onRemove, onL
   const amt        = item.discountAmount ?? 0;
   const hasLineDiscount = (dType === "percent" ? pct : amt) > 0;
   const subtotal   = eff * item.quantity;
+  /* Per-product discount cap. In % mode the ceiling is the cap; in ₹ mode it is
+     that percent of this item's price. Used to bound the input + clamp edits. */
+  const capPct       = maxDiscountPercent != null ? maxDiscountPercent : null;
+  const capRupee     = capPct == null ? null : Math.round(item.price * capPct / 100 * 100) / 100;
+  const lineInputMax = dType === "percent" ? (capPct ?? 100) : (capRupee ?? item.price);
+  const clampLine    = (v: number) => {
+    const ceil = dType === "percent" ? capPct : capRupee;
+    return ceil != null && v > ceil ? ceil : v;
+  };
   return (
     <div className={`rounded-2xl px-4 py-3 border bg-card transition-all ${
       isManual ? "border-amber-300 dark:border-amber-700 bg-amber-50/40 dark:bg-amber-950/10"
@@ -308,7 +318,7 @@ const CartItemRow = memo(function CartItemRow({ item, onQtyChange, onRemove, onL
           <input
             type="number"
             min={0}
-            max={dType === "percent" ? 100 : item.price}
+            max={lineInputMax}
             step={dType === "percent" ? 1 : 0.5}
             inputMode="decimal"
             value={
@@ -321,7 +331,7 @@ const CartItemRow = memo(function CartItemRow({ item, onQtyChange, onRemove, onL
             aria-label={`Item discount for ${item.name}`}
             onChange={(e) => {
               const v = e.target.value === "" ? 0 : parseFloat(e.target.value);
-              onLineDiscount(item.productId, dType, Number.isFinite(v) ? v : 0);
+              onLineDiscount(item.productId, dType, clampLine(Number.isFinite(v) ? v : 0));
             }}
             onWheel={(e) => e.currentTarget.blur()}
             className="w-full h-8 pl-2 pr-7 text-xs rounded-lg border bg-muted/40 focus:outline-none focus:ring-2 focus:ring-amber-400/40 font-bold tabular-nums"
@@ -330,6 +340,11 @@ const CartItemRow = memo(function CartItemRow({ item, onQtyChange, onRemove, onL
             {dType === "percent" ? "%" : "₹/u"}
           </span>
         </div>
+        {capPct != null && (
+          <span className="inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:bg-amber-950/40 dark:text-amber-400">
+            Max {capPct}%
+          </span>
+        )}
         {hasLineDiscount && (
           <button
             onClick={() => onLineDiscount(item.productId, dType, 0)}
@@ -341,7 +356,7 @@ const CartItemRow = memo(function CartItemRow({ item, onQtyChange, onRemove, onL
       </div>
       )}
       {(!categoryDiscountReady || !categoryDiscountAllowed) && <ItemDiscountEditor item={item}
-        ready={categoryDiscountReady} allowed={categoryDiscountAllowed} canEdit={canEditDiscount} onChange={onLineDiscount} blockReason={discountBlockReason} />}
+        ready={categoryDiscountReady} allowed={categoryDiscountAllowed} canEdit={canEditDiscount} onChange={onLineDiscount} blockReason={discountBlockReason} maxPercent={maxDiscountPercent} />}
     </div>
   );
 });
@@ -576,6 +591,36 @@ function ManualItemModal({ onClose, onAdd }: ManualItemModalProps) {
   );
 }
 
+/* Dropdown of returning-customer matches shown under the mobile/name fields.
+   `onMouseDown` (not onClick) picks the row so the parent input's onBlur can't
+   close the list before the tap registers. */
+function CustomerSuggestionDropdown({
+  items, onPick,
+}: {
+  items: { phone: string; name: string | null }[];
+  onPick: (c: { phone: string; name: string | null }) => void;
+}) {
+  if (items.length === 0) return null;
+  return (
+    <div className="absolute left-0 right-0 top-full mt-1 z-50 rounded-xl border bg-popover shadow-lg overflow-hidden max-h-64 overflow-y-auto">
+      {items.map((c) => (
+        <button
+          key={c.phone}
+          type="button"
+          onMouseDown={(e) => { e.preventDefault(); onPick(c); }}
+          className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 text-left hover:bg-muted active:bg-muted/70 transition-colors border-b last:border-0"
+        >
+          <span className="flex items-center gap-2 min-w-0">
+            <User className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+            <span className="font-bold text-sm truncate">{c.name || "Unnamed customer"}</span>
+          </span>
+          <span className="font-mono text-xs text-muted-foreground shrink-0">+91 {c.phone}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 /* ═══════════════════════════════════════════════════════════════════
    Ongoing Checkout page
 ═══════════════════════════════════════════════════════════════════ */
@@ -704,6 +749,13 @@ export default function Checkout() {
   const [phoneError, setPhoneError] = useState("");
   /* Lets a blank-number submit put the cursor straight into the field. */
   const phoneInputRef = useRef<HTMLInputElement>(null);
+  /* ── Customer typeahead ──────────────────────────────────────────────
+     Live suggestions of returning customers while the cashier types either a
+     mobile OR a name. Picking one fills both fields. `custField` tracks which
+     input is active so the dropdown renders under it (and closes on blur). */
+  const [custSuggestions, setCustSuggestions] = useState<{ phone: string; name: string | null }[]>([]);
+  const [custField, setCustField] = useState<"phone" | "name" | null>(null);
+  const [custQuery, setCustQuery] = useState("");
   /* Lookup state — purely cosmetic (spinner + hint). Failures stay silent
    * because this is an auxiliary convenience, not core checkout flow. */
   const [lookingUp, setLookingUp] = useState(false);
@@ -749,6 +801,13 @@ export default function Checkout() {
   const normalizedSubtotal = r2(
     items.reduce((s, i) => s + r2(r2(effectivePrice(i)) * i.quantity), 0),
   );
+  /* Smallest per-product discount cap in the cart. A whole-bill discount can't
+     exceed it, so bound the input: % mode caps at the percent, ₹ mode at that
+     percent of the subtotal. null = nothing in the cart is capped. */
+  const billDiscountCap   = categoryPolicy.minCap();
+  const billDiscountMax   = discountType === "percent"
+    ? Math.min(100, billDiscountCap ?? 100)
+    : (billDiscountCap != null ? r2(normalizedSubtotal * billDiscountCap / 100) : normalizedSubtotal);
 
   const couponActive = partyType === "customer" && appliedCoupon !== null;
   const couponQuoteCurrent = !couponActive || (
@@ -818,6 +877,31 @@ export default function Checkout() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phone]);
 
+  /* Fetch customer suggestions as the cashier types a mobile or name (min 2
+     chars). Debounced; only while a customer field is focused. */
+  useEffect(() => {
+    const q = custQuery.trim();
+    if (!custField || q.length < 2) { setCustSuggestions([]); return; }
+    const controller = new AbortController();
+    const t = setTimeout(() => {
+      fetch(`${BASE_URL}/api/customers/search?q=${encodeURIComponent(q)}`, { signal: controller.signal })
+        .then((r) => (r.ok ? r.json() : []))
+        .then((data) => { if (Array.isArray(data)) setCustSuggestions(data); })
+        .catch(() => { /* silent — auxiliary */ });
+    }, 200);
+    return () => { clearTimeout(t); controller.abort(); };
+  }, [custQuery, custField]);
+
+  /* Pick a returning customer from the dropdown — fills both fields. */
+  const pickCustomer = useCallback((c: { phone: string; name: string | null }) => {
+    const digits = (c.phone ?? "").replace(/\D/g, "").slice(0, 10);
+    setPhone(digits);
+    setPhoneError("");
+    if (c.name) { setCustomerName(c.name); setNameAutoFilled(true); }
+    setCustSuggestions([]);
+    setCustField(null);
+  }, []);
+
   const selectPaymentMode = (pm: PaymentMode) => {
     paymentModeRef.current = pm;
     setPaymentMode(pm);
@@ -834,9 +918,17 @@ export default function Checkout() {
   const handleLineDiscount = useCallback(
     (productId: string, type: LineDiscountType, value: number) => {
       if (value>0 && (!canEditDiscount || !categoryPolicy.allowed(productId))) return;
-      setLineDiscount(productId, type, value);
+      // Enforce the per-product cap even if the input's max is bypassed.
+      let v = value;
+      const cap = categoryPolicy.capFor(productId);
+      if (v > 0 && cap != null) {
+        const item = items.find((i) => i.productId === productId);
+        const ceil = type === "amount" ? (item ? r2(item.price * cap / 100) : v) : cap;
+        if (v > ceil) v = ceil;
+      }
+      setLineDiscount(productId, type, v);
     },
-    [setLineDiscount, canEditDiscount, categoryPolicy.allowed],
+    [setLineDiscount, canEditDiscount, categoryPolicy, items],
   );
 
   /* Build the items payload sent to /api/bills/checkout. We send the
@@ -883,7 +975,7 @@ export default function Checkout() {
   const uncostedManual = partyType === "supplier" ? undefined : findUncostedManualLine(items);
 
   const handleCheckout = async () => {
-    const categoryIssue = partyType==="customer" ? categoryPolicy.validate(discountNum) : null;
+    const categoryIssue = partyType==="customer" ? categoryPolicy.validate(discountNum, discountType, normalizedSubtotal) : null;
     if(categoryIssue){toast.error(categoryIssue);return;}
     const checkoutSession = useAuth.getState();
     const sameCheckoutSession = () => {
@@ -1209,6 +1301,7 @@ export default function Checkout() {
                   categoryDiscountReady={categoryPolicy.ready}
                   categoryDiscountAllowed={categoryPolicy.allowed(item.productId)}
                   discountBlockReason={categoryPolicy.blockReason(item.productId)}
+                  maxDiscountPercent={categoryPolicy.capFor(item.productId)}
                 />
               ))}
             </div>
@@ -1260,6 +1353,9 @@ export default function Checkout() {
                 {billDiscountBlocked && <div data-testid="checkout-discount-blocked" className="inline-flex items-center gap-1.5 rounded-full border border-rose-200/70 bg-rose-50 px-3 py-1 text-xs font-bold tracking-tight text-rose-600 dark:border-rose-900/60 dark:bg-rose-950/30 dark:text-rose-400">
                   <Ban className="w-3.5 h-3.5 shrink-0" strokeWidth={2.5} /> No discount allowed for this product
                 </div>}
+                {!billDiscountBlocked && billDiscountCap != null && <div className="inline-flex items-center gap-1.5 rounded-full border border-amber-300/70 bg-amber-50 px-3 py-1 text-xs font-bold tracking-tight text-amber-700 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-400">
+                  Max {billDiscountCap}% on this bill (lowest product limit in cart)
+                </div>}
                 {partyType === "customer" && <CheckoutCoupon
                   subtotal={normalizedSubtotal}
                   customerPhone={phone.trim()}
@@ -1291,12 +1387,17 @@ export default function Checkout() {
                   <input
                     type="number"
                     min="0"
-                    max={discountType === "percent" ? 100 : total}
+                    max={billDiscountMax}
                     step="1"
                     value={discountValue}
                     disabled={!canEditDiscount || couponActive || billDiscountBlocked}
                     aria-label="Bill discount"
-                    onChange={(e) => setDiscountValue(e.target.value)}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      if (raw === "") { setDiscountValue(""); return; }
+                      const n = parseFloat(raw);
+                      setDiscountValue(Number.isFinite(n) && n > billDiscountMax ? String(billDiscountMax) : raw);
+                    }}
                     onWheel={(e) => e.currentTarget.blur()}
                     placeholder={discountType === "percent" ? "e.g. 10" : "e.g. 50"}
                     className="flex-1 h-9 px-3 rounded-xl bg-muted border text-sm font-mono focus:outline-none focus:ring-2 focus:ring-primary/40 focus:border-primary"
@@ -1487,7 +1588,11 @@ export default function Checkout() {
                     const v = e.target.value.replace(/\D/g, "").slice(0, 10);
                     setPhone(v);
                     setPhoneError(v ? validatePhone(v) : "");
+                    setCustField("phone");
+                    setCustQuery(v);
                   }}
+                  onFocus={() => { setCustField("phone"); setCustQuery(phone); }}
+                  onBlur={() => setTimeout(() => setCustField((f) => (f === "phone" ? null : f)), 150)}
                   placeholder="98765 43210"
                   className={`w-full h-12 pl-12 pr-10 rounded-xl bg-muted border text-foreground font-mono text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-2 transition-all ${
                     phoneError
@@ -1497,6 +1602,9 @@ export default function Checkout() {
                 />
                 {lookingUp && (
                   <Loader2 className="absolute right-3.5 top-1/2 -translate-y-1/2 w-4 h-4 animate-spin text-muted-foreground" />
+                )}
+                {custField === "phone" && (
+                  <CustomerSuggestionDropdown items={custSuggestions} onPick={pickCustomer} />
                 )}
               </div>
               {phoneError && (
@@ -1515,23 +1623,33 @@ export default function Checkout() {
                   </span>
                 )}
               </p>
-              <input
-                type="text"
-                maxLength={80}
-                value={customerName}
-                onChange={(e) => {
-                  setCustomerName(e.target.value);
-                  // Once the cashier edits, treat the value as manual so the
-                  // lookup effect stops trying to overwrite it.
-                  if (nameAutoFilled) setNameAutoFilled(false);
-                }}
-                placeholder={lookingUp ? "Looking up returning customer…" : "Walk-in customer"}
-                className={`w-full h-12 px-3.5 rounded-xl bg-muted border text-foreground text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-2 transition-all ${
-                  nameAutoFilled
-                    ? "border-emerald-400 dark:border-emerald-600 focus:ring-emerald-400/30"
-                    : "border-border focus:ring-primary/40 focus:border-primary"
-                }`}
-              />
+              <div className="relative">
+                <input
+                  type="text"
+                  maxLength={80}
+                  value={customerName}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setCustomerName(v);
+                    // Once the cashier edits, treat the value as manual so the
+                    // lookup effect stops trying to overwrite it.
+                    if (nameAutoFilled) setNameAutoFilled(false);
+                    setCustField("name");
+                    setCustQuery(v);
+                  }}
+                  onFocus={() => { setCustField("name"); setCustQuery(customerName); }}
+                  onBlur={() => setTimeout(() => setCustField((f) => (f === "name" ? null : f)), 150)}
+                  placeholder={lookingUp ? "Looking up returning customer…" : "Type a name to search or add"}
+                  className={`w-full h-12 px-3.5 rounded-xl bg-muted border text-foreground text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-2 transition-all ${
+                    nameAutoFilled
+                      ? "border-emerald-400 dark:border-emerald-600 focus:ring-emerald-400/30"
+                      : "border-border focus:ring-primary/40 focus:border-primary"
+                  }`}
+                />
+                {custField === "name" && (
+                  <CustomerSuggestionDropdown items={custSuggestions} onPick={pickCustomer} />
+                )}
+              </div>
             </div>
             </>)}
           </div>

@@ -6,7 +6,8 @@ import {
   CalendarDays, TrendingUp, Search, X, FileText, User, Truck,
 } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
-import { usePermission } from "@/hooks/use-auth";
+import { usePermission, useAuth } from "@/hooks/use-auth";
+import { useStoreSettings } from "@/lib/store-info";
 import { isIstToday, istToday, isWithinIstDateRange } from "@/lib/ist-date";
 import { PaymentTypeBadge } from "@/components/billing/PaymentTypeBadge";
 
@@ -55,7 +56,12 @@ type Party = "all" | "customer" | "supplier";
 
 export default function Billing() {
   const canToday = usePermission("todayBilling") === "write";
-  const canHistory = usePermission("billing") !== "none";
+  const isOwner = useAuth((s) => s.role) === "owner";
+  /* Owner master switch: billing history hidden from staff. The server enforces
+     it too (getBillingAccess) — this keeps the UI consistent so staff don't see
+     a history view that returns only today's bills. */
+  const historyHiddenForStaff = useStoreSettings((s) => s.staffBillingHistoryHidden) && !isOwner;
+  const canHistory = usePermission("billing") !== "none" && !historyHiddenForStaff;
   const [bills, setBills]       = useState<Bill[]>([]);
   const [payments, setPayments] = useState<SupplierPayment[]>([]);
   const [loading, setLoading]   = useState(true);

@@ -1,11 +1,28 @@
 import type { Request, Response, NextFunction } from "express";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import {
   db,
   staffProfilesTable,
   staffPermissionsTable,
   authUsersTable,
+  storeSettingsTable,
 } from "@workspace/db";
+
+/**
+ * Owner switch (Settings → "Hide billing history from staff"). When true, no
+ * non-owner staff may read the billing history list, regardless of their
+ * individual `billing` permission. Stored in the tenant's settings JSON blob.
+ * Today's-billing access is unaffected so cashiers can still bill.
+ */
+async function staffBillingHistoryHidden(tenantId: string | null): Promise<boolean> {
+  const [row] = await db
+    .select({ data: storeSettingsTable.data })
+    .from(storeSettingsTable)
+    .where(tenantId == null ? isNull(storeSettingsTable.tenantId) : eq(storeSettingsTable.tenantId, tenantId))
+    .limit(1);
+  const data = row?.data as Record<string, unknown> | null | undefined;
+  return !!data && data.staffBillingHistoryHidden === true;
+}
 
 export function hasTodayBillingGrant(
   role: string,
@@ -50,10 +67,16 @@ export async function getBillingAccess(req: Request) {
     .select()
     .from(staffPermissionsTable)
     .where(and(eq(staffPermissionsTable.staffId, staff.id)));
-  return billingAccessFor(
+  const access = billingAccessFor(
     staff.role,
     Object.fromEntries(permissions.map((p) => [p.resource, p.level])),
   );
+  // Owner master switch: hide the whole history from non-owner staff. Today's
+  // billing (and own-receipt checkout) stay available.
+  if (access.history && (await staffBillingHistoryHidden(req.tenantId ?? null))) {
+    return { ...access, history: false };
+  }
+  return access;
 }
 
 export async function canViewTodaysBilling(req: Request): Promise<boolean> {

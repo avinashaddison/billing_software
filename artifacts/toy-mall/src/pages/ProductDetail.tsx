@@ -73,7 +73,7 @@ export default function ProductDetail() {
   const [savingImg, setSavingImg]       = useState(false);
   const [editOpen, setEditOpen]         = useState(false);
   const [editSaving, setEditSaving]     = useState(false);
-  const [editForm, setEditForm]         = useState({ name: "", price: "", salePrice: "", salePriceUntil: "", purchasePrice: "", category: "", lowStockThreshold: "", supplierId: "", barcode: "", checkoutDiscountEnabled: true });
+  const [editForm, setEditForm]         = useState({ name: "", price: "", salePrice: "", salePriceUntil: "", purchasePrice: "", category: "", lowStockThreshold: "", supplierId: "", barcode: "", checkoutDiscountEnabled: true, maxDiscountPercent: "" });
   const [printing, setPrinting]             = useState(false);
   const [printCopies, setPrintCopies]       = useState(1);
   const [labelSize]                          = useState(loadLabelSize);
@@ -248,6 +248,9 @@ export default function ProductDetail() {
       checkoutDiscountEnabled: "checkoutDiscountEnabled" in product
         ? ((product as any).checkoutDiscountEnabled as boolean) !== false
         : true,
+      maxDiscountPercent: "maxDiscountPercent" in product && (product as any).maxDiscountPercent != null
+        ? String((product as any).maxDiscountPercent)
+        : "",
     });
     setEditOpen(true);
   };
@@ -275,6 +278,12 @@ export default function ProductDetail() {
     if (categoryQuery.isError || !categoryQuery.data || !categoryNames.includes(category)) {
       toast.error("Select an available category before saving this product."); return;
     }
+    if (editForm.checkoutDiscountEnabled && editForm.maxDiscountPercent.trim() !== "") {
+      const cap = parseInt(editForm.maxDiscountPercent, 10);
+      if (!Number.isInteger(cap) || cap < 1 || cap > 100) {
+        toast.error("Maximum discount must be a whole number between 1 and 100"); return;
+      }
+    }
     setEditSaving(true);
     try {
       const r = await fetch(`${BASE_URL}/api/products/${product.id}`, {
@@ -289,6 +298,10 @@ export default function ProductDetail() {
           ...("supplierId" in product || editForm.supplierId ? { supplierId: editForm.supplierId || null } : {}),
           barcode: barcode || null,
           checkoutDiscountEnabled: editForm.checkoutDiscountEnabled,
+          /* Cap only meaningful when discounts are allowed; empty clears it. */
+          maxDiscountPercent: editForm.checkoutDiscountEnabled && editForm.maxDiscountPercent.trim() !== ""
+            ? parseInt(editForm.maxDiscountPercent, 10)
+            : null,
         }),
       });
       if (!r.ok) { const d = await r.json(); throw new Error(d.error); }
@@ -511,6 +524,30 @@ export default function ProductDetail() {
                 checked={editForm.checkoutDiscountEnabled}
                 onCheckedChange={(v) => setEditForm((f) => ({ ...f, checkoutDiscountEnabled: v }))} />
             </div>
+            {editForm.checkoutDiscountEnabled && (
+              <div className="flex items-center justify-between gap-3 rounded-xl border bg-muted/30 px-3 py-2.5">
+                <div className="min-w-0">
+                  <p className="text-xs font-bold">Maximum discount limit</p>
+                  <p className="text-[11px] text-muted-foreground mt-0.5">
+                    {editForm.maxDiscountPercent.trim() === ""
+                      ? "No limit — cashier can discount freely"
+                      : `Cashier can apply at most ${editForm.maxDiscountPercent.trim()}% on this product`}
+                  </p>
+                </div>
+                <div className="relative shrink-0">
+                  <input
+                    type="number" min={1} max={100} step={1} inputMode="numeric"
+                    value={editForm.maxDiscountPercent}
+                    onChange={(e) => setEditForm((f) => ({ ...f, maxDiscountPercent: e.target.value }))}
+                    onWheel={(e) => e.currentTarget.blur()}
+                    placeholder="—"
+                    aria-label="Maximum discount percent"
+                    className="h-9 w-20 rounded-lg border bg-background pl-3 pr-6 text-sm font-bold tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/40"
+                  />
+                  <span className="absolute right-2 top-1/2 -translate-y-1/2 text-xs font-black text-muted-foreground pointer-events-none">%</span>
+                </div>
+              </div>
+            )}
           </div>
           <button onClick={handleEditSave} disabled={editSaving}
             className="w-full h-12 bg-primary text-primary-foreground rounded-2xl font-black text-sm flex items-center justify-center gap-2 hover:opacity-90 active:scale-[0.98] transition-all disabled:opacity-50">

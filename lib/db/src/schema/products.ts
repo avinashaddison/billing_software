@@ -25,6 +25,11 @@ export const productsTable = pgTable(
         %/₹ discount to this product (same rule as the category/supplier flags,
         and ANDed with them). Defaults true so existing products are unchanged. */
     checkoutDiscountEnabled: boolean("checkout_discount_enabled").notNull().default(true),
+    /** Per-product maximum discount percentage a cashier may apply at checkout.
+        NULL = no cap (any discount allowed, subject to checkoutDiscountEnabled).
+        When set (1–100), item and whole-bill discounts on this product are
+        refused above this percent. */
+    maxDiscountPercent: integer("max_discount_percent"),
     stock:             integer("stock").notNull().default(0),
     lowStockThreshold: integer("low_stock_threshold").notNull().default(5),
     purchasePrice:     numeric("purchase_price", { precision: 10, scale: 2 }),

@@ -6,6 +6,8 @@ export interface CategoryDiscountPolicy {
   productId: string;
   category: string;
   checkoutDiscountEnabled: boolean;
+  /** Per-product discount cap in percent. null/undefined = no cap. */
+  maxDiscountPercent?: number | null;
   cataloguePrice: number;
   discountBlockReason?: string;
 }
@@ -25,8 +27,8 @@ export async function categoryDiscountPolicies(
 ): Promise<CategoryDiscountPolicy[]> {
   if (!ids.length) return [];
   if (ids.some(id => !productIdPattern.test(id))) throw new CategoryDiscountError("Invalid product selection");
-  const products = rows<{id:string;category:string;price:string;sale_price:string|null;supplier_id:string|null;checkout_discount_enabled:boolean}>(await execute(sql`
-    SELECT id, category, price, sale_price, supplier_id, checkout_discount_enabled FROM products
+  const products = rows<{id:string;category:string;price:string;sale_price:string|null;supplier_id:string|null;checkout_discount_enabled:boolean;max_discount_percent:number|null}>(await execute(sql`
+    SELECT id, category, price, sale_price, supplier_id, checkout_discount_enabled, max_discount_percent FROM products
     WHERE id IN (${sql.join(ids.map(id=>sql`${id}::uuid`),sql`,`)})
       AND ${tenantWhere(productsTable.tenantId,tenantId)} AND deleted_at IS NULL`));
   if (!products.length) return [];
@@ -49,7 +51,9 @@ export async function categoryDiscountPolicies(
     const productEnabled=p.checkout_discount_enabled??true;
     const categoryEnabled=category?.checkout_discount_enabled??true;
     const supplierEnabled=supplier?.checkout_discount_enabled??true;
+    const maxDiscountPercent = p.max_discount_percent != null ? Number(p.max_discount_percent) : null;
     return {productId:p.id,category:p.category,checkoutDiscountEnabled:productEnabled&&categoryEnabled&&supplierEnabled,
+      maxDiscountPercent: Number.isFinite(maxDiscountPercent as number) ? maxDiscountPercent : null,
       discountBlockReason:!productEnabled?`product`:!supplierEnabled?`supplier ${supplier!.name}`:!categoryEnabled?`category ${p.category}`:undefined,
       cataloguePrice:Number(p.sale_price ?? p.price)};
   });
@@ -62,10 +66,39 @@ export function assertCategoryDiscounts(
   const byId = new Map(policies.map(p=>[p.productId,p]));
   for (const item of items) {
     const policy = byId.get(item.productId);
-    if (policy && !policy.checkoutDiscountEnabled &&
-      ((item.discountValue ?? 0)>0 || item.price < policy.cataloguePrice-0.005))
+    if (!policy) continue;
+    const discounted = (item.discountValue ?? 0)>0 || item.price < policy.cataloguePrice-0.005;
+    if (!discounted) continue;
+    // Toggle off → no discount at all.
+    if (!policy.checkoutDiscountEnabled)
       throw new CategoryDiscountError("No discount allowed for this product.");
+    // Cap set → the effective discount off the catalogue price must stay within it.
+    if (policy.maxDiscountPercent != null && policy.cataloguePrice > 0) {
+      const pct = (policy.cataloguePrice - item.price) / policy.cataloguePrice * 100;
+      if (pct > policy.maxDiscountPercent + 0.01)
+        throw new CategoryDiscountError(`Maximum discount for this product is ${policy.maxDiscountPercent}%.`);
+    }
   }
+}
+
+/**
+ * Per-product discount caps also bound a whole-bill discount, which reduces
+ * every line: hold it to the smallest cap among the cart's capped items. The
+ * bill discount here is the rupee amount already computed against the subtotal
+ * (coupon discounts are owner-driven promos and are NOT passed through here).
+ */
+export function assertBillDiscountWithinCaps(
+  billDiscountAmount: number,
+  subtotal: number,
+  policies: CategoryDiscountPolicy[],
+): void {
+  if (!(billDiscountAmount > 0) || !(subtotal > 0)) return;
+  const caps = policies.map(p => p.maxDiscountPercent).filter((c): c is number => c != null);
+  if (!caps.length) return;
+  const minCap = Math.min(...caps);
+  const pct = billDiscountAmount / subtotal * 100;
+  if (pct > minCap + 0.01)
+    throw new CategoryDiscountError(`A whole-bill discount can't exceed ${minCap}% here — the lowest per-product limit in this cart.`);
 }
 
 /**
