@@ -73,6 +73,43 @@ router.get("/customers", async (req, res): Promise<void> => {
 });
 
 /**
+ * GET /api/customers/search?q=...
+ * Typeahead for the checkout customer fields. Matches `q` against the phone
+ * (prefix on digits) OR the name (contains, case-insensitive), grouped by
+ * phone so each returning customer appears once, most-recent first. Returns a
+ * small list of { phone, name }. Must be declared BEFORE `/customers/:phone`
+ * so "search" isn't captured as a phone param.
+ */
+router.get("/customers/search", async (req, res): Promise<void> => {
+  const q = typeof req.query.q === "string" ? req.query.q.trim() : "";
+  if (q.length < 2) { res.json([]); return; }
+  const digits = q.replace(/\D/g, "");
+  const nameLike = `%${q}%`;
+
+  const matcher = digits.length >= 2
+    ? sql`(${billsTable.customerPhone} LIKE ${digits + "%"} OR ${billsTable.customerName} ILIKE ${nameLike})`
+    : sql`${billsTable.customerName} ILIKE ${nameLike}`;
+
+  const rows = await db
+    .select({
+      phone:     billsTable.customerPhone,
+      name:      sql<string | null>`MAX(${billsTable.customerName})`.as("name"),
+      lastVisit: sql<string>`MAX(${billsTable.createdAt})`.as("last_visit"),
+    })
+    .from(billsTable)
+    .where(and(
+      isNotNull(billsTable.customerPhone),
+      tenantWhere(billsTable.tenantId, req.tenantId),
+      matcher,
+    ))
+    .groupBy(billsTable.customerPhone)
+    .orderBy(desc(sql`MAX(${billsTable.createdAt})`))
+    .limit(8);
+
+  res.json(rows.map((r) => ({ phone: r.phone, name: r.name ?? null })));
+});
+
+/**
  * GET /api/customers/:phone
  * Returns full purchase history + top products for a customer phone number,
  * scoped to bills owned by the caller's tenant.

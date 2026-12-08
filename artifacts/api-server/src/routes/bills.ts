@@ -2,7 +2,7 @@ import { Router, type IRouter } from "express";
 import { eq, desc, and, sql, inArray, gte } from "drizzle-orm";
 import { db, billsTable, saleItemsTable, productsTable, stockLogsTable, returnsTable, billPaymentsTable } from "@workspace/db";
 import { broadcast } from "../lib/sse";
-import { categoryDiscountPolicies, assertCategoryDiscounts, assertBillDiscountAllowed, CategoryDiscountError } from "../lib/category-discounts";
+import { categoryDiscountPolicies, assertCategoryDiscounts, assertBillDiscountAllowed, assertBillDiscountWithinCaps, CategoryDiscountError } from "../lib/category-discounts";
 import { tenantWhere, tenantWhereWrite } from "../lib/tenant";
 import { liveProduct } from "../lib/product-scope";
 import { requireWrite, requireRead } from "../middlewares/auth";
@@ -482,6 +482,9 @@ router.post("/bills/checkout", requireWrite("scan"), async (req, res): Promise<v
         } else {
           discountAmount = Math.min(round2(discount), subtotal);
         }
+        // A cashier-entered whole-bill discount must respect the smallest
+        // per-product cap in the cart (coupons are owner promos, excluded above).
+        assertBillDiscountWithinCaps(discountAmount, subtotal, categoryPolicies);
       }
       /* ── Bill-level discount ceiling ────────────────────────────────────
          The per-line ceiling is not enough on its own. A client can send every

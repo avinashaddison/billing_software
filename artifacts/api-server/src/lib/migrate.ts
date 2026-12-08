@@ -78,6 +78,7 @@ const MIGRATION_FILES = [
   "0029_category_checkout_discounts.sql",
   "0030_supplier_checkout_discounts.sql",
   "0031_product_checkout_discount.sql",
+  "0032_product_max_discount.sql",
 ];
 
 function findMigration(name: string): string | null {

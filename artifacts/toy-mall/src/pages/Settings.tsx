@@ -3,10 +3,11 @@ import { Settings2, Save, RotateCcw, Store, Phone, Receipt, Smile, Bell, CheckCi
 import { useLocation } from "wouter";
 import { useStoreSettings, usePerStaffScannerPrefs, type StoreSettings } from "@/lib/store-info";
 
-/* `bulbLaariEnabled` is owned by the Customization section and toggled in
- * realtime (no Save click). Excluding it from the form prevents an old
- * mount-time form value from overwriting a fresh toggle on Save. */
-type FormSettings = Omit<StoreSettings, "bulbLaariEnabled">;
+/* `bulbLaariEnabled` and `staffBillingHistoryHidden` are realtime toggles (no
+ * Save click) owned by their own sections. Excluding them from the form
+ * prevents an old mount-time form value from overwriting a fresh toggle on
+ * Save. */
+type FormSettings = Omit<StoreSettings, "bulbLaariEnabled" | "staffBillingHistoryHidden">;
 import { SIDEBAR_THEMES, DEFAULT_LOGO_BG_THEME, getSidebarTheme, type LogoBgTheme } from "@/lib/sidebar-themes";
 import { ImageUploader } from "@/components/ui/ImageUploader";
 import { useAuth } from "@/hooks/use-auth";
@@ -915,6 +916,43 @@ export default function SettingsPage() {
 
         {/* ── Manual billing key (owner-only, outside the Save-able form state) ── */}
         {role === "owner" && <ManualBillingKeyPanel />}
+
+        {/* ── Staff Access (owner-only, realtime toggle — not save-gated) ── */}
+        {role === "owner" && (
+          <Section icon={ShieldAlert} title="Staff Access" color="text-slate-600 bg-slate-100 dark:bg-slate-800/40">
+            <Field
+              label="Hide billing history from staff"
+              hint="When ON, only you (the owner) can see the billing history list of past bills. Staff can still create and see today's own billing. Applies instantly to all staff."
+            >
+              <button
+                type="button"
+                role="switch"
+                aria-checked={store.staffBillingHistoryHidden}
+                onClick={() => store.update({ staffBillingHistoryHidden: !store.staffBillingHistoryHidden })}
+                className={`group w-full flex items-center justify-between gap-3 p-3 rounded-xl border-2 transition-all active:scale-[0.99] ${
+                  store.staffBillingHistoryHidden
+                    ? "border-slate-400 bg-slate-50 dark:bg-slate-900/40 dark:border-slate-600"
+                    : "border-border bg-muted/30 hover:bg-muted/50"
+                }`}
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <EyeOff className={`w-5 h-5 shrink-0 ${store.staffBillingHistoryHidden ? "text-slate-700 dark:text-slate-300" : "text-muted-foreground"}`} />
+                  <div className="text-left min-w-0">
+                    <p className={`text-sm font-black ${store.staffBillingHistoryHidden ? "text-slate-700 dark:text-slate-300" : "text-foreground"}`}>
+                      {store.staffBillingHistoryHidden ? "Billing history is hidden from staff" : "Staff can see billing history"}
+                    </p>
+                    <p className="text-[11px] text-muted-foreground">
+                      {store.staffBillingHistoryHidden ? "Owner-only — past bills are private" : "Staff with the Billing permission see past bills"}
+                    </p>
+                  </div>
+                </div>
+                {store.staffBillingHistoryHidden
+                  ? <ToggleRight className="w-8 h-8 text-slate-600 dark:text-slate-300 shrink-0" />
+                  : <ToggleLeft  className="w-8 h-8 text-muted-foreground shrink-0" />}
+              </button>
+            </Field>
+          </Section>
+        )}
 
         {isDirty && (
           <div className="fixed bottom-24 md:bottom-6 left-4 right-4 md:left-auto md:right-8 md:w-72 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-2xl p-3 flex items-center justify-between gap-3 shadow-lg z-20">
