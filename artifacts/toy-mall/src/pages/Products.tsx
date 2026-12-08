@@ -29,7 +29,6 @@ type SavedFilters = {
   categoryFilter: string;
   supplierFilter: string;
   stockFilter: "all" | "in" | "low" | "out";
-  addedDateFilter: string;
   page: number;
 };
 function loadSavedFilters(): Partial<SavedFilters> {
@@ -787,10 +786,14 @@ export default function Products() {
   const [categoryFilter, setCategoryFilter] = useState<string>(() => saved.categoryFilter ?? "all");
   const [supplierFilter, setSupplierFilter] = useState<string>(() => saved.supplierFilter ?? "all");
   const [stockFilter, setStockFilter] = useState<"all" | "in" | "low" | "out">(() => saved.stockFilter ?? "all");
+  /* NOT persisted: the "added on" date is a transient drill-down (e.g. the
+     Dashboard "added today" link via ?added). Persisting it silently hid the
+     rest of the catalogue on later visits, which looked like SKUs going
+     missing. It initialises only from the URL, never from saved filters. */
   const [addedDateFilter, setAddedDateFilter] = useState<string>(
     addedParam === "today"
       ? new Date().toLocaleDateString("en-CA")
-      : (addedParam ?? saved.addedDateFilter ?? ""),
+      : (addedParam ?? ""),
   );
   const [showRecover, setShowRecover] = useState(false);
   const [page, setPage]             = useState(() => saved.page ?? 1);
@@ -946,10 +949,10 @@ export default function Products() {
     try {
       sessionStorage.setItem(
         FILTERS_KEY,
-        JSON.stringify({ search, categoryFilter, supplierFilter, stockFilter, addedDateFilter, page }),
+        JSON.stringify({ search, categoryFilter, supplierFilter, stockFilter, page }),
       );
     } catch { /* storage full / disabled — non-fatal */ }
-  }, [search, categoryFilter, supplierFilter, stockFilter, addedDateFilter, page]);
+  }, [search, categoryFilter, supplierFilter, stockFilter, page]);
 
   /* Any filter/search change should jump back to the first page so the user
      isn't stranded on a now-out-of-range page. Skip the initial mount so a
